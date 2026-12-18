@@ -1,0 +1,9 @@
+# compiled binary
+setmodels
+
+# go build/test artifacts
+*.test
+*.out
+
+*.corrupt-*
+*.bak-*

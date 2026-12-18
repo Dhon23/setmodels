@@ -1,0 +1,70 @@
+version: "2"
+
+run:
+  timeout: 5m
+  go: "1.26.2"
+
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - gocritic
+    - gosec
+    - misspell
+    - paralleltest
+    - predeclared
+    - revive
+  settings:
+    revive:
+      rules:
+        - name: package-comments
+          disabled: true
+    paralleltest:
+      ignore-missing: true
+      ignore-missing-for-test-helpers: true
+  exclusions:
+    rules:
+      - linters:
+          - errcheck
+        text: "Error return value of `tmp.Close` is not checked"
+      - linters:
+          - errcheck
+        text: "Error return value of `os.Remove` is not checked"
+      - linters:
+          - revive
+        text: "parameter '[^']+' seems to be unused"
+      - linters:
+          - errcheck
+        path: _test\.go$
+      - linters:
+          - gosec
+        path: _test\.go$
+      - linters:
+          - gosec
+        path: fileops\.go$
+        text: "G30[34]|G703"
+      - linters:
+          - gosec
+        path: store\.go$
+        text: "G30[34]|G703"
+      - linters:
+          - gosec
+        path: target_dsh\.go$
+        text: "G304"
+      - linters:
+          - gosec
+        path: fx\.go$
+        text: "G704"
+      - linters:
+          - gosec
+        path: target_goose\.go$
+        text: "G304"
+      - linters:
+          - gosec
+        path: target_opencode\.go$
+        text: "G304"
+
+formatters:
+  enable:
+    - gofmt
+    - goimports

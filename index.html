@@ -1,0 +1,1297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>setmodels — provider model fetcher</title>
+<style>
+  :root {
+    --purple: #6d28d9;
+    --purple-dark: #5b21b6;
+    --bg: #f5f4fa;
+    --card: #ffffff;
+    --ink: #1e1b2e;
+    --muted: #6b7280;
+    --border: #e5e7eb;
+    --ok: #059669;
+    --err: #dc2626;
+    --code-bg: #16121f;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 14px/1.5 -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  
+  .topbar {
+    background: linear-gradient(90deg, var(--purple-dark), var(--purple));
+    color: #fff; padding: 12px 24px; display: flex; align-items: baseline; gap: 12px;
+  }
+  .topbar h1 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: .2px; }
+  .topbar span { font-size: 12px; opacity: .8; }
+  .layout {
+    display: flex; flex-direction: row; gap: 20px;
+    max-width: 1600px; margin: 24px auto; padding: 0 24px; align-items: flex-start;
+  }
+  .layout > section { flex: 1 1 0; min-width: 0; }
+  
+  @media (max-width: 900px) {
+    .layout { flex-direction: column; max-width: 720px; }
+  }
+  .panel {
+    background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+    padding: 20px; box-shadow: 0 1px 3px rgba(0,0,0,.05);
+  }
+  .panel h2 { margin: 0 0 16px; font-size: 15px; font-weight: 600; }
+  label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin: 14px 0 4px; text-transform: uppercase; letter-spacing: .04em; }
+  input, select {
+    width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px;
+    font: inherit; background: #fff; color: var(--ink);
+  }
+  input:focus, select:focus { outline: 2px solid var(--purple); outline-offset: -1px; border-color: var(--purple); }
+  .row { display: flex; gap: 10px; }
+  .row > div { flex: 1; }
+  button {
+    background: var(--purple); border: none; color: #fff; font: inherit; font-weight: 600;
+    padding: 9px 18px; border-radius: 6px; cursor: pointer; margin-top: 16px;
+  }
+  button:hover { background: var(--purple-dark); }
+  button:disabled { opacity: .6; cursor: wait; }
+  .hint { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .status { font-size: 13px; margin-top: 12px; min-height: 18px; }
+  .status.ok { color: var(--ok); }
+  .status.err { color: var(--err); }
+
+  #models { margin-top: 8px; max-height: 420px; overflow-y: auto; border: 1px solid var(--border); border-radius: 6px; }
+  #models:empty { display: none; }
+  .model {
+    display: flex; align-items: center; gap: 10px;
+    padding: 7px 12px; border-bottom: 1px solid var(--border); cursor: pointer;
+    font-family: ui-monospace, Menlo, monospace; font-size: 13px;
+  }
+  .model:last-child { border-bottom: none; }
+  .model:hover { background: #f3effc; }
+  .model:has(input:checked) { background: #ede6fb; box-shadow: inset 3px 0 0 var(--purple); }
+  .model input[type="checkbox"] { accent-color: var(--purple); width: 15px; height: 15px; flex: none; cursor: pointer; }
+  .model .mid { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .model .owner { color: var(--muted); font-size: 11px; font-family: inherit; flex: none; }
+  .model .mctx { color: #0284c7; font-size: 11px; font-family: inherit; flex: none; font-weight: 600; }
+
+  .tabs { display: flex; gap: 6px; margin-bottom: 12px; align-items: stretch; }
+  .tablist { display: flex; gap: 6px; overflow-x: auto; flex: 1 1 auto; min-width: 0; }
+  .tabwrap { display: inline-flex; flex: none; align-items: stretch; position: relative; }
+  .tab {
+    position: relative; margin-top: 0; padding: 6px 14px;
+    border-radius: 6px 6px 0 0; border: 1px solid var(--border); border-bottom: none;
+    background: #f1eff7; cursor: pointer; font-weight: 600; font-size: 13px; color: var(--muted);
+    display: inline-flex; align-items: center;
+  }
+  .tab:focus-visible { outline: 2px solid var(--purple); outline-offset: -1px; }
+  .tabwrap[data-selected="true"] .tab { background: var(--purple); color: #fff; border-color: var(--purple); }
+  .tabwrap[data-selected="true"]::after {
+    content: ""; position: absolute; inset: auto 0 0; border-block-end: 3px solid #fff; pointer-events: none;
+  }
+  .addtab {
+    margin-top: 0; flex: none; width: 34px; padding: 6px 0; font-size: 17px; line-height: 1;
+    background: #fff; color: var(--purple); border: 1px solid var(--border);
+  }
+  .addtab:hover { background: #f3effc; }
+  .applyall { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); white-space: nowrap; flex: none; }
+  .tab .writedot { color: var(--ok); font-size: 10px; margin-left: 3px; }
+  .instance-meta {
+    display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center;
+    min-height: 28px; margin-bottom: 10px; font-size: 12px; color: var(--muted);
+  }
+  .instance-meta code { font-family: ui-monospace, Menlo, monospace; color: var(--ink); overflow-wrap: anywhere; }
+  .instance-meta .metaactions { display: inline-flex; gap: 6px; margin-left: auto; flex: none; }
+  .instance-meta .metabtn {
+    margin: 0; padding: 4px 8px; font-size: 11.5px; font-weight: 600; line-height: 0;
+    background: #fff; color: var(--ink); border: 1px solid var(--border); border-radius: 5px;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .instance-meta .metabtn svg { width: 14px; height: 14px; flex: none; }
+  .instance-meta .metabtn.text { padding: 3px 10px; line-height: normal; font-size: 11.5px; }
+  .instance-meta .metabtn:hover { background: #f3effc; }
+  .instance-meta .metabtn.danger { color: var(--err); }
+  .instance-meta .metabtn.danger:hover { background: #fef2f2; }
+  .instance-meta .metabtn.danger-solid { background: var(--err); border-color: var(--err); color: #fff; }
+  .instance-meta .metabtn.danger-solid:hover { background: #b91c1c; }
+  .instance-meta .confirmwrap { display: contents; }
+  .instance-meta .confirmtext { color: var(--err); font-weight: 600; }
+  .instancestat { font-size: 11.5px; min-height: 15px; margin-bottom: 8px; color: var(--muted); }
+  .instancestat.ok { color: var(--ok); }
+  .instancestat.err { color: var(--err); }
+
+  .configdialog {
+    width: min(520px, calc(100vw - 32px)); border: 1px solid var(--border); border-radius: 12px;
+    padding: 0; color: var(--ink); box-shadow: 0 24px 70px rgba(30,27,46,.28);
+  }
+  .configdialog::backdrop { background: rgba(30,27,46,.48); }
+  .configdialog form { padding: 22px; }
+  .configdialog h1 { margin: 0 0 6px; font-size: 17px; }
+  .configdialog .dialoghint { color: var(--muted); font-size: 12.5px; margin-bottom: 8px; }
+  .configdialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+  .configdialog .actions button { margin-top: 0; }
+  .configdialog .cancelbtn { background: #fff; color: var(--ink); border: 1px solid var(--border); }
+  .configdialog .cancelbtn:hover { background: #f3effc; }
+  .configdialog .formerror { color: var(--err); font-size: 12.5px; min-height: 18px; margin-top: 10px; }
+  dialog:modal { overscroll-behavior: contain; }
+  dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
+  .editor {
+    background: var(--code-bg); border-radius: 6px; overflow: auto; max-height: 520px;
+    display: flex; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px;
+  }
+  .gutter {
+    padding: 12px 8px; text-align: right; color: #5a5470; user-select: none;
+    border-right: 1px solid #2a2440; min-width: 44px; white-space: pre;
+  }
+  .code { padding: 12px 14px; color: #d8d4ee; white-space: pre; flex: 1; }
+  .code .str { color: #a5e8a5; }
+  .code .key { color: #f78ec7; }
+  .code .num { color: #ffcb6b; }
+  .code .com { color: #6e6888; font-style: italic; }
+  .empty { color: var(--muted); text-align: center; padding: 60px 0; font-size: 13px; }
+  .previewactions { float: right; display: inline-flex; gap: 8px; align-items: center; }
+  .copybtn {
+    margin-top: 10px;
+    background: #fff; color: var(--purple); border: 1px solid var(--purple);
+  }
+  .copybtn:hover { background: var(--purple); color: #fff; }
+  .formatbtn {
+    margin-top: 10px; padding: 6px 12px; font-size: 12.5px;
+    background: #fff; color: var(--purple); border: 1px solid var(--border); border-radius: 6px;
+  }
+  .formatbtn:hover { background: #f3effc; }
+  .formatbtn[aria-pressed="true"] { background: var(--purple); color: #fff; border-color: var(--purple); }
+  .snippetmeta { font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .snippetmeta .provwarn { color: #b45309; font-weight: 700; }
+  .model .pendingbadge { font-size: 10px; color: #92400e; background: #fef3c7; border: 1px solid #fbbf24; border-radius: 4px; padding: 1px 6px; font-family: sans-serif; flex: none; }
+  footer { text-align: center; color: var(--muted); font-size: 12px; padding: 16px 0 30px; }
+</style>
+</head>
+<body>
+<div class="topbar">
+  <h1>setmodels</h1>
+</div>
+
+<div class="layout">
+  
+  <section class="panel">
+    <h2>Provider</h2>
+    <label for="preset">Preset</label>
+    <select id="preset">
+      {{range .}}<option value="{{.Name}}" data-base="{{.Base}}" data-path="{{.Path}}" data-env="{{.EnvVar}}"{{if eq .Name "Kenari"}} selected{{end}}>{{.Name}}</option>{{end}}
+    </select>
+
+    <label for="provSlug">Provider ID</label>
+    <input id="provSlug" type="text" placeholder="kenari-id" value="kenari-id" autocomplete="off" autocapitalize="none" spellcheck="false">
+    <div class="hint">Checking models applies only to config tabs with this Provider ID (goose writes <code>&lt;id&gt;.json</code> per provider).</div>
+    <div class="row">
+      <div>
+        <label for="base">Base URL</label>
+        <input id="base" type="url" placeholder="https://provider.example" value="https://kenari.id/v1">
+      </div>
+      <div>
+        <label for="path">Models path</label>
+        <input id="path" type="text" value="/models">
+      </div>
+    </div>
+
+    <label for="key">API key (optional — stays in your browser session)</label>
+    <input id="key" type="password" placeholder="sk-…  (empty for local providers)">
+
+    <button id="fetchBtn">Fetch models</button>
+    <div id="status" class="status"></div>
+
+    <div id="listbar" style="display:none; margin-top:14px; display:flex; gap:10px; align-items:center;">
+      <strong style="font-size:13px">Models</strong>
+      <span id="selcount" style="font-size:12px; color:var(--muted)">0 selected</span>
+      <label style="font-size:12px; color:var(--muted)">Sort
+        <select id="sortMode" style="font-size:12px; margin-left:4px;">
+          <option value="name">Name</option>
+          <option value="newest">Newest first</option>
+          <option value="oldest">Oldest first</option>
+        </select>
+      </label>
+      <span style="flex:1"></span>
+      <button id="selall" type="button" style="margin:0; padding:4px 10px; font-size:12px; background:#fff; color:var(--purple); border:1px solid var(--purple); border-radius:5px;">Select all</button>
+      <button id="selnone" type="button" style="margin:0; padding:4px 10px; font-size:12px; background:#fff; color:var(--muted); border:1px solid var(--border); border-radius:5px;">Clear</button>
+    </div>
+    <input id="search" type="search" placeholder="Search models…" style="display:none; margin-top:10px;" autocomplete="off">
+    <div id="models"></div>
+
+    <label for="envvar">API key env var (used in generated config)</label>
+    <input id="envvar" type="text" placeholder="KENARI_API_KEY" value="KENARI_ID_API_KEY">
+    <div class="hint">Check one or more models — the change applies immediately to the <strong>active tab</strong> on the right (first checked model becomes the default); tick <strong>Apply to all tabs</strong> to write every tab of this provider. Each provider session has its own config tabs; use <strong>+</strong> to add one for this provider.</div>
+  </section>
+
+  <section class="panel">
+    <h2>Output Preview</h2>
+    <div class="tabs">
+      <div class="tablist" id="tablist" role="tablist" aria-label="Config files" focusgroup="tablist nomemory"></div>
+      <button type="button" class="addtab" id="addConfigBtn" aria-label="Add config" title="Add config">+</button>
+      <label class="applyall" title="Off: checking writes only the active tab (previewed file). On: writes every tab of this provider in this session."><input type="checkbox" id="applyAllTabs"> Apply to all <span id="applyAllSlug"></span> tabs</label>
+    </div>
+    <div class="instance-meta" id="instanceMeta"></div>
+    <div class="instancestat" id="instanceStat" aria-live="polite"></div>
+    <div id="preview" role="tabpanel" aria-labelledby="active-tab" tabindex="0">
+      <div class="empty">Loading real config…</div>
+    </div>
+    <div class="snippetmeta" id="snippetmeta"></div>
+    <span class="previewactions">
+      <button type="button" class="formatbtn" id="formatBtn" aria-pressed="false" title="Toggle pretty formatting (preview only — the file on disk is unchanged)">Formatted</button>
+      <button class="copybtn" id="copyBtn" style="display:none">Copy</button>
+    </span>
+  </section>
+</div>
+
+<dialog class="configdialog" id="configDialog" aria-labelledby="configDialogTitle">
+  <form id="configForm" method="dialog" novalidate>
+    <h1 id="configDialogTitle">Add config</h1>
+    <div class="dialoghint">The preview reads this file directly. Checking models applies to this provider session's tabs.</div>
+
+    <label for="cfgTool">Tool type</label>
+    <select id="cfgTool" name="tool">
+      <option value="goose">goose</option>
+      <option value="dsh">dsh</option>
+      <option value="opencode">opencode</option>
+    </select>
+
+    <label for="cfgLabel">Label</label>
+    <input id="cfgLabel" name="label" type="text" placeholder="e.g. dsh web" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+
+    <label for="cfgPath">Config path</label>
+    <input id="cfgPath" name="path" type="text" placeholder="~/.dsh/profiles/web/cordis.patch.yml" autocomplete="off" autocapitalize="none" spellcheck="false" dir="ltr" required aria-describedby="cfgPathHint">
+    <div class="hint" id="cfgPathHint">Goose paths may contain <code>&lt;id&gt;</code>, replaced by the provider ID below.</div>
+
+    <label for="cfgSlug">Provider ID</label>
+    <input id="cfgSlug" name="slug" type="text" placeholder="kenari-id" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+
+    <div class="formerror" id="cfgError" aria-live="polite"></div>
+    <div class="actions">
+      <button type="button" class="cancelbtn" id="cfgCancel">Cancel</button>
+      <button type="submit" id="cfgSave">Add config</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+const $ = id => document.getElementById(id);
+const state = { active: null, models: [] };
+
+function applyPreset() {
+  const o = $("preset").selectedOptions[0];
+  if (!o) return;
+  $("base").value = o.dataset.base || "";
+  $("path").value = o.dataset.path || "/v1/models";
+  $("envvar").value = o.dataset.env || "";
+  $("provSlug").value = presetSlugDefault($("preset").value);
+}
+function presetSlugDefault(name) {
+  return { "Kenari": "kenari-id", "OpenRouter": "openrouter", "OpenAI": "openai",
+    "Groq": "groq", "Ollama (local)": "ollama", "LM Studio (local)": "lm-studio" }[name] || "";
+}
+$("preset").addEventListener("change", () => {
+  if (stateLoaded) switchProviderSession($("preset").value);
+  else applyPreset();
+});
+applyPreset();
+
+let serverState = { instances: [], activeId: null, previewViews: {}, activeProvider: "", sessions: {}, revision: 0 };
+
+function activeSession() {
+  if (!serverState.sessions) serverState.sessions = {};
+  const name = serverState.activeProvider || $("preset").value || "Kenari";
+  if (!serverState.sessions[name]) {
+    const o = [...$("preset").options].find(x => x.value === name);
+    serverState.sessions[name] = {
+      preset: name, slug: presetSlugDefault(name),
+      base: o ? (o.dataset.base || "") : "", path: o ? (o.dataset.path || "/v1/models") : "/v1/models",
+      envVar: o ? (o.dataset.env || "") : "", models: [], checked: [], search: "", fetchedAt: ""
+    };
+  }
+  return serverState.sessions[name];
+}
+function snapshotCurrentSession() {
+  
+  const s = activeSession();
+  s.slug = $("provSlug").value.trim();
+  if ($("applyAllSlug")) $("applyAllSlug").textContent = s.slug || "this provider";
+  s.base = $("base").value; s.path = $("path").value; s.envVar = $("envvar").value;
+  s.models = state.models || [];
+  s.checked = [...document.querySelectorAll(".mchk:checked")].map(cb => cb.value);
+  s.search = $("search").value;
+  s.sortMode = normalizeSortMode($("sortMode") ? $("sortMode").value : s.sortMode);
+  s.applyAllTabs = !!($("applyAllTabs") && $("applyAllTabs").checked);
+  return s;
+}
+function loadSessionIntoForm(s) {
+  if (!s) return;
+  $("provSlug").value = s.slug || "";
+  $("base").value = s.base || "";
+  $("path").value = s.path || "";
+  $("envvar").value = s.envVar || "";
+  $("sortMode").value = normalizeSortMode(s.sortMode);
+  if ($("applyAllTabs")) $("applyAllTabs").checked = !!s.applyAllTabs;
+  if ($("applyAllSlug")) $("applyAllSlug").textContent = s.slug || "this provider";
+}
+function matchingInstances(slug) {
+  return configInstances.filter(i => i.slug === slug);
+}
+
+function visibleInstances() {
+  const slug = $("provSlug") ? $("provSlug").value.trim() : "";
+  return matchingInstances(slug);
+}
+
+function applyTargets() {
+  const s = activeSession();
+  if (!s || !s.slug) return [];
+  if (s.applyAllTabs) return matchingInstances(s.slug);
+  const inst = activeInstance();
+  return inst && inst.slug === s.slug ? [inst] : [];
+}
+function applyScopeLabel() {
+  const s = activeSession();
+  if (s && s.applyAllTabs) return "all " + (s.slug || "this provider") + " tabs";
+  const inst = activeInstance();
+  return inst ? (inst.label || inst.tool) : "active tab";
+}
+function sessionTabFor(session) {
+  if (!session) return null;
+  const matches = (serverState.instances || []).filter(i => i.slug === session.slug);
+  return matches.find(i => i.id === session.activeInstanceId) || matches[0] || null;
+}
+function switchProviderSession(presetName) {
+  snapshotCurrentSession();
+  serverState.activeProvider = presetName;
+  const s = activeSession();
+  loadSessionIntoForm(s);
+  
+  const tab = sessionTabFor(s);
+  activeInstanceId = tab ? tab.id : null;
+  state.active = activeInstanceId;
+  s.activeInstanceId = activeInstanceId;
+  serverState.activeId = activeInstanceId;
+  state.models = Array.isArray(s.models) ? s.models : [];
+  
+  $("models").innerHTML = "";
+  $("listbar").style.display = "none";
+  $("search").style.display = "none";
+  $("search").value = "";
+  clearTimeout(applyTimer);
+  const st = $("status");
+  if (state.models.length) {
+    renderModels(state.models, false, s.checked || []);
+    if (s.search) { $("search").value = s.search; $("search").dispatchEvent(new Event("input", { bubbles: true })); }
+    clearTimeout(applyTimer);
+    st.className = "status";
+    const when = s.fetchedAt ? new Date(s.fetchedAt).toLocaleString() : "";
+    st.textContent = state.models.length + " models found" + (when ? " (restored from last fetch, " + when + ")" : " (restored from last fetch)");
+    st.dataset.restored = "1";
+  } else {
+    st.className = "status"; st.textContent = "";
+    delete st.dataset.restored;
+  }
+  renderTabs();
+  renderInstanceMeta();
+  renderPreview();
+  saveServerState().catch(() => {  });
+}
+let stateLoaded = false;
+
+async function loadServerState() {
+  const res = await fetch("/api/state");
+  if (!res.ok) throw new Error("state load failed: " + res.status);
+  serverState = await res.json();
+  stateLoaded = true;
+  return serverState;
+}
+
+async function saveServerState() {
+  if (!stateLoaded) return;
+  const res = await fetch("/api/state", {
+    method: "PUT", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(serverState)
+  });
+  if (res.status === 409) {
+    throw new Error("state save conflict — another client saved first; reloading latest state");
+  }
+  if (!res.ok) throw new Error("state save failed: " + res.status);
+  serverState = await res.json();
+}
+
+async function migrateLegacyIDB() {
+  
+  if ((serverState.revision || 0) > 0) return;
+  let saved = [];
+  try {
+    const db = await new Promise((res, rej) => {
+      const req = indexedDB.open("setmodels", 2);
+      req.onupgradeneeded = () => {
+        if (!req.result.objectStoreNames.contains("configs")) req.result.createObjectStore("configs", { keyPath: "id" });
+      };
+      req.onsuccess = () => res(req.result);
+      req.onerror = () => rej(req.error);
+    });
+    saved = await new Promise((res, rej) => {
+      const rq = db.transaction("configs", "readonly").objectStore("configs").getAll();
+      rq.onsuccess = () => res(rq.result || []);
+      rq.onerror = () => rej(rq.error);
+    });
+    db.close();
+  } catch (e) { return; }
+  if (!saved.length) return;
+  const insts = saved.filter(r => !String(r.id).startsWith("meta:"))
+    .map(r => ({ id: r.id, tool: r.tool || "goose", label: r.label || toolDef(r.tool).label, path: r.path || toolDef(r.tool).defPath, slug: r.slug || "kenari-id" }));
+  const meta = k => { const r = saved.find(x => x.id === "meta:" + k); return r ? r.value : undefined; };
+  if (insts.length) serverState.instances = insts;
+  const active = meta("active");
+  if (active && insts.some(i => i.id === active)) serverState.activeId = active;
+  const views = meta("previewViews");
+  if (views && typeof views === "object") serverState.previewViews = views;
+  const last = meta("lastFetch");
+  if (last && Array.isArray(last.models) && last.models.length) {
+    
+    const preset = last.preset || "Kenari";
+    if (!serverState.sessions) serverState.sessions = {};
+    serverState.sessions[preset] = {
+      preset, slug: presetSlugDefault(preset),
+      base: last.base || "", path: last.path || "", envVar: last.envvar || "",
+      models: last.models, checked: last.checked || [], search: last.search || "",
+      fetchedAt: last.fetchedAt || ""
+    };
+    serverState.activeProvider = preset;
+  }
+  try { await saveServerState(); } catch (e) {  }
+  try { indexedDB.deleteDatabase("setmodels"); } catch (e) {  }
+}
+
+let fetchCacheTimer = null;
+async function persistFetchCache() {
+  
+  if (!stateLoaded) return;
+  serverState.activeProvider = $("preset").value;
+  const s = snapshotCurrentSession();
+  if (state.models && state.models.length && !s.fetchedAt) s.fetchedAt = new Date().toISOString();
+  try {
+    await saveServerState();
+  } catch (e) {
+    const st = $("status");
+    st.className = "status err";
+    st.textContent = e.message;
+    try {
+      const res = await fetch("/api/state");
+      if (res.ok) serverState = await res.json();
+    } catch (reloadErr) { }
+  }
+}
+function persistFetchCacheSoon() {
+  clearTimeout(fetchCacheTimer);
+  fetchCacheTimer = setTimeout(persistFetchCache, 250);
+}
+
+async function restoreFetchCache(cache) {
+  if (!cache) cache = activeSession();
+  if (!cache || !Array.isArray(cache.models) || !cache.models.length) return;
+  
+  loadSessionIntoForm(cache);
+  state.models = cache.models;
+  renderModels(cache.models, false, cache.checked || []);
+  if (cache.search) {
+    $("search").value = cache.search;
+    $("search").dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  
+  clearTimeout(applyTimer);
+  const st = $("status");
+  st.className = "status";
+  const when = cache.fetchedAt ? new Date(cache.fetchedAt).toLocaleString() : "";
+  st.textContent = cache.models.length + " models found" + (when ? " (restored from last fetch, " + when + ")" : " (restored from last fetch)");
+  st.dataset.restored = "1";
+}
+
+$("fetchBtn").addEventListener("click", async () => {
+  const btn = $("fetchBtn");
+  const st = $("status");
+  st.className = "status"; st.textContent = "";
+  $("models").innerHTML = "";
+  $("listbar").style.display = "none";
+  $("search").style.display = "none";
+  $("search").value = "";
+  renderPreview();
+  btn.disabled = true; btn.textContent = "Fetching…";
+  try {
+    const res = await fetch("/api/fetch", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ provider: $("preset").value, baseUrl: $("base").value, path: $("path").value, apiKey: $("key").value })
+    });
+    const data = await res.json();
+    if (data.error) { st.className = "status err"; st.textContent = data.error; return; }
+    st.className = "status ok";
+    st.textContent = data.models.length + " models found";
+    state.models = data.models;
+    renderModels(data.models, true);
+    await persistFetchCache();
+  } catch (e) {
+    st.className = "status err"; st.textContent = "network error: " + e.message;
+  } finally {
+    btn.disabled = false; btn.textContent = "Fetch models";
+  }
+});
+
+function fmtCtx(n) {
+  if (!n || n <= 0) return "";
+  if (n >= 1000000) return Math.round(n / 100000) / 10 + "M";
+  if (n >= 1000) return Math.round(n / 1000) + "k";
+  return "" + n;
+}
+
+function normalizeSortMode(s) { return (s === "newest" || s === "oldest") ? s : "name"; }
+function compareModels(mode, a, b) {
+  mode = normalizeSortMode(mode);
+  if (mode === "newest" || mode === "oldest") {
+    const ad = a.release_date || "", bd = b.release_date || "";
+    if (!!ad !== !!bd) return ad ? -1 : 1;
+    if (ad !== bd) return mode === "newest" ? (ad < bd ? 1 : -1) : (ad < bd ? -1 : 1);
+  }
+  return a.id < b.id ? -1 : (a.id > b.id ? 1 : 0);
+}
+function sortModels(models, mode) { return [...models].sort((x, y) => compareModels(mode, x, y)); }
+function renderModels(models, precheck, checkedIds) {
+  const box = $("models");
+  models = sortModels(models || [], $("sortMode") ? $("sortMode").value : "name");
+  $("listbar").style.display = "flex";
+  $("search").style.display = "block";
+  
+  const sessSlug = $("provSlug") ? $("provSlug").value.trim() : "";
+  const registered = applyTargets()
+    .map(inst => inst.registered || new Set());
+  const restored = Array.isArray(checkedIds) ? new Set(checkedIds) : null;
+  box.innerHTML = models.map(m =>
+    '<label class="model" data-id="' + esc(m.id) + '"><input type="checkbox" class="mchk" value="' + esc(m.id) + '"' +
+    (restored ? (restored.has(m.id) ? ' checked' : '')
+              : (precheck && registered.some(set => set.has(m.id)) ? ' checked' : '')) + '>' +
+    '<span class="mid">' + esc(m.id) + '</span>' +
+    (m.owner ? '<span class="owner">' + esc(m.owner) + '</span>' : '') +
+    (m.context_length ? '<span class="mctx">' + fmtCtx(m.context_length) + ' ctx</span>' : '') + '</label>'
+  ).join("");
+  box.querySelectorAll(".mchk").forEach(cb => cb.addEventListener("change", updateCountAndGenerate));
+  updateCountAndGenerate();
+  markPending();
+}
+
+$("search").addEventListener("input", () => {
+  const q = $("search").value.trim().toLowerCase();
+  let visible = 0, checkedVisible = 0;
+  document.querySelectorAll(".model").forEach(row => {
+    const id = row.dataset.id || "";
+    const show = !q || id.toLowerCase().includes(q);
+    row.style.display = show ? "flex" : "none";
+    if (show) {
+      visible++;
+      if (row.querySelector(".mchk").checked) checkedVisible++;
+    }
+  });
+  
+  $("selcount").textContent = checkedVisible + " selected" + (q ? " (" + visible + " matching)" : "");
+  generateConfig();
+  persistFetchCacheSoon();
+});
+
+$("sortMode").addEventListener("change", () => {
+  if (!state.models || !state.models.length) { persistFetchCacheSoon(); return; }
+  const checked = [...document.querySelectorAll(".mchk:checked")].map(cb => cb.value);
+  const search = $("search").value;
+  renderModels(state.models, false, checked);
+  if (search) { $("search").value = search; $("search").dispatchEvent(new Event("input", { bubbles: true })); }
+  clearTimeout(applyTimer);
+  persistFetchCacheSoon();
+});
+
+$("applyAllTabs").addEventListener("change", () => {
+  const on = $("applyAllTabs").checked;
+  const s = activeSession(); s.applyAllTabs = on;
+  renderTabs();
+  if (on && checkedModels().length) { clearTimeout(applyTimer); applyTimer = setTimeout(applyAll, 350); }
+  persistFetchCacheSoon();
+  markPending();
+});
+$("selall").addEventListener("click", () => {
+  document.querySelectorAll(".model").forEach(row => {
+    if (row.style.display !== "none") row.querySelector(".mchk").checked = true;
+  });
+  updateCountAndGenerate();
+});
+$("selnone").addEventListener("click", () => {
+  document.querySelectorAll(".model").forEach(row => {
+    if (row.style.display !== "none") row.querySelector(".mchk").checked = false;
+  });
+  updateCountAndGenerate();
+});
+
+function checkedModels() {
+  return [...document.querySelectorAll(".mchk:checked")].map(cb =>
+    state.models.find(m => m.id === cb.value)).filter(Boolean);
+}
+
+function updateCountAndGenerate() {
+  delete $("status").dataset.restored;
+  const q = $("search").value.trim().toLowerCase();
+  const checkedAll = document.querySelectorAll(".mchk:checked").length;
+  let checkedVisible = checkedAll;
+  if (q) {
+    checkedVisible = [...document.querySelectorAll(".model")]
+      .filter(row => row.style.display !== "none" && row.querySelector(".mchk").checked).length;
+  }
+  $("selcount").textContent = checkedAll + " selected" + (q ? " (" + checkedVisible + " matching)" : "");
+  markPending();
+  persistFetchCacheSoon();
+  
+  clearTimeout(applyTimer);
+  applyTimer = setTimeout(applyAll, 350);
+}
+
+let genTimer = null;
+$("envvar").addEventListener("input", () => {
+  clearTimeout(genTimer);
+  genTimer = setTimeout(generateConfig, 400);
+});
+
+$("provSlug").addEventListener("input", () => {
+  clearTimeout(genTimer);
+  genTimer = setTimeout(() => {
+    if (!stateLoaded) return;
+    const s = activeSession();
+    const oldSlug = s ? s.slug : "";
+    const newSlug = $("provSlug").value.trim();
+    if (oldSlug && newSlug && oldSlug !== newSlug) {
+      configInstances.forEach(i => { if (i.slug === oldSlug) i.slug = newSlug; });
+      (serverState.instances || []).forEach(r => { if (r.slug === oldSlug) r.slug = newSlug; });
+    }
+    snapshotCurrentSession();
+    
+    const tab = sessionTabFor(activeSession());
+    activeInstanceId = tab ? tab.id : null;
+    state.active = activeInstanceId;
+    saveServerState().catch(() => {  });
+    if (checkedModels().length) { clearTimeout(applyTimer); applyTimer = setTimeout(applyAll, 350); }
+    renderTabs();
+    renderInstanceMeta();
+    renderPreview();
+    markPending();
+  }, 400);
+});
+
+async function generateConfig() {
+  
+  const models = checkedModels();
+  const st = $("status");
+  if (st.dataset.restored) return;
+  if (!st.classList.contains("err")) {
+    st.className = "status";
+    st.textContent = models.length ? models.length + " model(s) selected — applying to configs…" : "";
+  }
+}
+
+function esc(s) { return s.replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+
+function highlight(text) {
+  
+  const re = /("(?:\\.|[^"\\])*")(\s*:)?|((?<=^|\s)\/\/[^\n]*|(?<=^|\s)#[^\n]*)|(\b(?:true|false|null)\b)|((?<![\w.\-])\d+(?:\.\d+)?(?![\w.\-]))|([A-Za-z_$][\w$.\-]*)(?=:(?!\/)\s|:$)/g;
+  let out = "", last = 0, m;
+  while ((m = re.exec(text)) !== null) {
+    out += esc(text.slice(last, m.index));
+    if (m[1]) {
+      if (m[2]) {
+        out += '<span class="key">' + esc(m[1]) + '</span>' + esc(m[2]);
+      } else {
+        out += '<span class="str">' + esc(m[1]) + '</span>';
+      }
+    }
+    else if (m[3]) out += '<span class="com">' + esc(m[3]) + '</span>';
+    else if (m[4]) out += '<span class="num">' + esc(m[4]) + '</span>';
+    else if (m[5]) out += '<span class="num">' + esc(m[5]) + '</span>';
+    else out += '<span class="key">' + esc(m[6]) + '</span>';
+    last = m.index + m[0].length;
+  }
+  out += esc(text.slice(last));
+  return out;
+}
+
+function activeInstance() {
+  return configInstances.find(i => i.id === state.active) || configInstances[0] || null;
+}
+
+function instanceStatus(text, kind) {
+  const el = $("instanceStat");
+  if (!el) return;
+  el.textContent = text || "";
+  el.className = "instancestat" + (kind ? " " + kind : "");
+}
+
+async function fetchInstanceFile(inst) {
+  try {
+    const res = await fetch("/api/file", { method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ tool: inst.tool, path: inst.path, slug: inst.slug }) });
+    return await res.json();
+  } catch (e) {
+    return { content: "", error: "network error: " + e.message };
+  }
+}
+
+let previewSeq = 0;
+
+const previewViews = {};
+function previewView(id) { return previewViews[id] || "raw"; }
+
+async function fetchInstanceFormatted(inst) {
+  try {
+    const res = await fetch("/api/format", { method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ tool: inst.tool, path: inst.path, slug: inst.slug }) });
+    const d = await res.json();
+    return d.formatted ? d : null;
+  } catch (e) { return null; }
+}
+
+function syncFormatBtn(inst) {
+  const b = $("formatBtn");
+  const on = inst && previewView(inst.id) === "formatted";
+  b.setAttribute("aria-pressed", String(!!on));
+  b.textContent = on ? "Formatted" : "Format";
+}
+
+$("formatBtn").addEventListener("click", async () => {
+  const inst = activeInstance();
+  if (!inst) return;
+  previewViews[inst.id] = previewView(inst.id) === "formatted" ? "raw" : "formatted";
+  if (stateLoaded) { serverState.previewViews = { ...previewViews }; saveServerState().catch(() => {}); }
+  syncFormatBtn(inst);
+  renderPreview();
+});
+
+async function renderPreview() {
+  const p = $("preview"), meta = $("snippetmeta"), btn = $("copyBtn");
+  
+  let inst = activeInstance();
+  const slugNow = $("provSlug") ? $("provSlug").value.trim() : "";
+  if (inst && slugNow && inst.slug !== slugNow) inst = null;
+  if (!inst) {
+    const empty = slugNow
+      ? "No " + esc(slugNow) + " tabs yet — press + to create one.<br>Other providers' tabs appear in their own sessions."
+      : "No configs yet — click + to add one.";
+    p.innerHTML = '<div class="empty">' + empty + "</div>";
+    meta.textContent = ""; btn.style.display = "none"; $("formatBtn").style.display = "none";
+    $("instanceMeta").innerHTML = "";
+    return;
+  }
+  state.active = inst.id;
+  const seq = ++previewSeq;
+  p.innerHTML = '<div class="empty">Reading ' + esc(inst.label || inst.tool) + ' config (' + esc(inst.slug || "?") + ')…</div>';
+  btn.style.display = "none"; meta.textContent = "";
+  let data = await fetchInstanceFile(inst);
+  let view = "raw";
+  let viewNote = " (live file)";
+  if (previewView(inst.id) === "formatted" && !data.error) {
+    const f = await fetchInstanceFormatted(inst);
+    if (f && f.content) { data = f; view = "formatted"; viewNote = " (formatted preview — file unchanged)"; }
+  }
+  if (seq !== previewSeq || state.active !== inst.id) return;
+  
+  const sessSlug = $("provSlug") ? $("provSlug").value.trim() : "";
+  const mismatch = sessSlug && inst.slug !== sessSlug;
+  
+  const provNote = mismatch
+    ? ' · tab provider ' + esc(inst.slug || "?") + ' <span class="provwarn">⚠ ≠ session ' + esc(sessSlug) + "</span>"
+    : "";
+  if (data.error || !data.content) {
+    p.innerHTML = '<div class="empty">Could not read this config file.' +
+      (data.error ? '<br>' + esc(data.error) : '') + '</div>';
+    meta.innerHTML = esc(inst.tool + " — " + (data.path || inst.path)) + provNote;
+    $("formatBtn").style.display = "none";
+    return;
+  }
+  const lines = data.content.split("\n");
+  const nums = lines.map((_, i) => i + 1).join("\n");
+  p.innerHTML =
+    '<div class="editor"><div class="gutter">' + nums + '</div>' +
+    '<div class="code">' + highlight(data.content) + '</div></div>';
+  meta.innerHTML = esc(inst.tool + " — " + (data.path || inst.path) + viewNote) + provNote;
+  btn.style.display = "inline-block";
+  $("formatBtn").style.display = "";
+  btn.dataset.content = data.content;
+  btn.textContent = "Copy";
+  syncFormatBtn(inst);
+}
+
+async function refreshActivePreview() { return renderPreview(); }
+
+$("copyBtn").addEventListener("click", async () => {
+  const btn = $("copyBtn");
+  if (!btn.dataset.content) return;
+  await navigator.clipboard.writeText(btn.dataset.content);
+  btn.textContent = "Copied!";
+  setTimeout(() => { btn.textContent = "Copy"; }, 1200);
+});
+
+const TOOL_DEFS = [
+  { tool: "goose",    label: "goose",    defPath: "~/.config/goose/custom_providers/<id>.json" },
+  { tool: "dsh",      label: "dsh",      defPath: "~/.dsh/profiles/acp/cordis.patch.yml" },
+  { tool: "opencode", label: "opencode", defPath: "~/.config/opencode/opencode.jsonc" },
+];
+const toolDef = tool => TOOL_DEFS.find(t => t.tool === tool) || TOOL_DEFS[0];
+const newInstanceId = () => "cfg-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 7);
+
+let configInstances = [];
+let activeInstanceId = null;
+
+function persistInstance(inst) {
+  if (!stateLoaded) return Promise.resolve();
+  const rec = { id: inst.id, tool: inst.tool, label: inst.label, path: inst.path, slug: inst.slug };
+  const i = serverState.instances.findIndex(r => r.id === inst.id);
+  if (i >= 0) serverState.instances[i] = rec; else serverState.instances.push(rec);
+  return saveServerState().catch(() => {  });
+}
+function persistActive() {
+  if (!stateLoaded) return Promise.resolve();
+  
+  const s = activeSession();
+  if (s) s.activeInstanceId = activeInstanceId;
+  serverState.activeId = activeInstanceId;
+  return saveServerState().catch(() => {  });
+}
+
+function defaultInstances() {
+  return TOOL_DEFS.map(t => ({
+    id: newInstanceId(), tool: t.tool, label: t.label, path: t.defPath, slug: "kenari-id",
+    registered: new Set(), loaded: false
+  }));
+}
+
+async function loadConfigInstances() {
+  try {
+    await loadServerState();
+    await migrateLegacyIDB();
+  } catch (e) {
+    
+    configInstances = defaultInstances();
+    state.active = activeInstanceId;
+    renderTabs();
+    renderInstanceMeta();
+    renderPreview();
+    return;
+  }
+  const saved = serverState.instances || [];
+  if (!saved.length) {
+    configInstances = defaultInstances();
+    serverState.instances = configInstances.map(i => ({ id: i.id, tool: i.tool, label: i.label, path: i.path, slug: i.slug }));
+    serverState.activeId = configInstances[0].id;
+    try { await saveServerState(); } catch (e) {  }
+  } else {
+    configInstances = saved.map(r => ({
+      id: r.id, tool: r.tool || "goose", label: r.label || toolDef(r.tool).label,
+      path: r.path || toolDef(r.tool).defPath, slug: r.slug || "kenari-id",
+      registered: new Set(), loaded: false
+    }));
+  }
+  const savedViews = serverState.previewViews;
+  if (savedViews && typeof savedViews === "object") Object.assign(previewViews, savedViews);
+  
+  if (serverState.activeProvider && [...$("preset").options].some(o => o.value === serverState.activeProvider)) {
+    $("preset").value = serverState.activeProvider;
+  }
+  const bootSess = activeSession();
+  loadSessionIntoForm(bootSess);
+  const bootTab = sessionTabFor(bootSess);
+  activeInstanceId = bootTab ? bootTab.id : null;
+  if (bootSess) bootSess.activeInstanceId = activeInstanceId;
+  state.active = activeInstanceId;
+  renderTabs();
+  renderInstanceMeta();
+  renderPreview();
+  refreshAllRegistered();
+  await restoreFetchCache();
+  startStatePoll();
+}
+
+let statePollTimer = null;
+function startStatePoll() {
+  if (statePollTimer) return;
+  statePollTimer = setInterval(async () => {
+    if (document.hidden || !stateLoaded) return;
+    
+    if (document.querySelector("dialog[open]")) return;
+    const ae = document.activeElement;
+    if (ae && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName) && ae.id !== "search") return;
+    try {
+      const res = await fetch("/api/state");
+      if (!res.ok) return;
+      const incoming = await res.json();
+      if ((incoming.revision || 0) <= (serverState.revision || 0)) return;
+      serverState = incoming;
+      
+      const wasRestored = !!$("status").dataset.restored;
+      configInstances = (incoming.instances || []).map(r => {
+        const prev = configInstances.find(c => c.id === r.id);
+        return {
+          id: r.id, tool: r.tool, label: r.label, path: r.path, slug: r.slug,
+          registered: prev ? prev.registered : new Set(),
+          loaded: prev ? prev.loaded : false
+        };
+      });
+      Object.assign(previewViews, incoming.previewViews || {});
+      
+      if (incoming.activeProvider && [...$("preset").options].some(o => o.value === incoming.activeProvider)) {
+        $("preset").value = incoming.activeProvider;
+      }
+      const sess = activeSession();
+      if (sess) loadSessionIntoForm(sess);
+      const pollTab = sessionTabFor(sess);
+      activeInstanceId = pollTab ? pollTab.id : null;
+      state.active = activeInstanceId;
+      renderTabs();
+      renderInstanceMeta();
+      renderPreview();
+      refreshAllRegistered();
+      if (!wasRestored) {
+        
+        const f = sess || {};
+        if (Array.isArray(f.models) && f.models.length) {
+          state.models = f.models;
+          renderModels(f.models, false, f.checked || []);
+          if (f.search) { $("search").value = f.search; $("search").dispatchEvent(new Event("input", { bubbles: true })); }
+          clearTimeout(applyTimer);
+        } else {
+          state.models = [];
+          $("models").innerHTML = "";
+          $("listbar").style.display = "none";
+          $("search").style.display = "none";
+          $("search").value = "";
+          clearTimeout(applyTimer);
+        }
+      }
+    } catch (e) {  }
+  }, 5000);
+}
+
+function instanceById(id) { return configInstances.find(i => i.id === id) || null; }
+
+function renderTabs() {
+  const list = $("tablist");
+  
+  const vis = visibleInstances();
+  const sessSlug = $("provSlug") ? $("provSlug").value.trim() : "";
+  if (!vis.length) {
+    list.innerHTML = '<span class="tablabel" style="color:var(--muted); font-size:13px; padding:6px 2px;">' +
+      (sessSlug ? "No " + esc(sessSlug) + " tabs yet — press + to create one" : "No configs yet — click + to add one") + "</span>";
+    return;
+  }
+  list.innerHTML = vis.map(inst => {
+    const selected = inst.id === activeInstanceId;
+    return '<span class="tabwrap" data-selected="' + selected + '">' +
+      '<button type="button" class="tab" role="tab" id="tab-' + esc(inst.id) + '" data-instance="' + esc(inst.id) + '"' +
+      ' aria-selected="' + selected + '"' + (selected ? ' focusgroupstart' : '') + '>' +
+      '<span class="tablabel">' + esc(inst.label || inst.tool) + (selected && !$('applyAllTabs')?.checked ? '<span class="writedot" title="Writes here (active tab)">●</span>' : '') + '</span>' +
+      '</button>' +
+    '</span>';
+  }).join("");
+
+  list.querySelectorAll(".tab").forEach(tab => {
+    tab.addEventListener("click", () => selectInstance(tab.dataset.instance, tab));
+  });
+}
+
+function selectInstance(id, tabEl, opts) {
+  const focusTab = !opts || opts.focusTab !== false;
+  activeInstanceId = id;
+  state.active = id;
+  persistActive();
+  document.querySelectorAll(".tab").forEach(t => {
+    const sel = t.dataset.instance === id;
+    t.setAttribute("aria-selected", String(sel));
+    t.toggleAttribute("focusgroupstart", sel);
+    t.closest(".tabwrap")?.setAttribute("data-selected", String(sel));
+    if (sel && focusTab && tabEl && t === tabEl) t.scrollIntoView({ block: "nearest", inline: "nearest", container: "nearest" });
+  });
+  document.getElementById("preview")?.setAttribute("aria-labelledby", "tab-" + id);
+  document.getElementById("preview")?.setAttribute("aria-label", (instanceById(id)?.label || "") + " config");
+  renderInstanceMeta();
+  renderPreview();
+}
+
+function renderInstanceMeta() {
+  const inst = activeInstance();
+  const box = $("instanceMeta");
+  if (!inst) { box.innerHTML = ""; return; }
+  const reg = inst.loaded ? inst.registered.size + " registered" : "not loaded";
+  box.innerHTML =
+    '<span><strong>' + esc(inst.label || inst.tool) + '</strong> · ' + esc(inst.tool) + '</span>' +
+    '<span>provider <code>' + esc(inst.slug) + '</code></span>' +
+    (inst.tool === "opencode" ? '<span class="fxstat" id="fxStat">USD…</span>' : '') +
+    '<span class="regstat">' + reg + '</span>' +
+    '<span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:100%"><code>' + esc(inst.path) + '</code></span>' +
+    '<span class="metaactions">' +
+      '<button type="button" class="metabtn" id="metaEdit" aria-label="Edit config" title="Edit config">' +
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>' +
+      '</button>' +
+      '<button type="button" class="metabtn" id="metaBackup" aria-label="Backup config file" title="Backup config file">' +
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg>' +
+      '</button>' +
+      '<button type="button" class="metabtn danger" id="metaRemove" aria-label="Remove config tab" title="Remove config tab">' +
+        '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>' +
+      '</button>' +
+    '</span>';
+  if (inst.tool === "opencode") {
+    loadFXRate().then(r => {
+      const el = $("fxStat");
+      if (el && activeInstance() === inst) el.textContent = fxMetaText(r);
+    });
+  }
+  $("metaEdit").addEventListener("click", () => openConfigDialog(inst));
+  $("metaBackup").addEventListener("click", () => backupInstance(inst.id));
+  $("metaRemove").addEventListener("click", () => askRemoveInstance(inst));
+}
+
+function askRemoveInstance(inst) {
+  const actions = document.querySelector(".instance-meta .metaactions");
+  if (!actions) return;
+  actions.innerHTML =
+    '<span class="confirmtext">Remove this tab? The config file itself is not deleted.</span>' +
+    '<button type="button" class="metabtn text" id="metaRemoveKeep">Keep</button>' +
+    '<button type="button" class="metabtn text danger-solid" id="metaRemoveYes">Remove</button>';
+  $("metaRemoveYes").focus();
+  $("metaRemoveKeep").addEventListener("click", () => renderInstanceMeta());
+  $("metaRemoveYes").addEventListener("click", async () => {
+    await removeInstance(inst.id);
+  });
+}
+
+let fxCache = null;
+async function loadFXRate() {
+  if (fxCache && Date.now() - fxCache.at < 3600e3) return fxCache.rate;
+  try {
+    const res = await fetch("/api/fx?from=USD&to=IDR");
+    const d = await res.json();
+    if (!d.error && d.rate > 0) { fxCache = { rate: d, at: Date.now() }; return d; }
+  } catch (e) {  }
+  return null;
+}
+function fxMetaText(r) {
+  if (!r) return "";
+  const rate = Math.round(r.rate).toLocaleString("en-US").replace(/,/g, " ");
+  return "1 USD = " + rate + " IDR" + (r.date ? " (" + r.date + ")" : "") + (r.stale ? " — stale" : "");
+}
+
+function refreshInstanceMeta(inst) {
+  if (inst && inst.id === activeInstanceId) renderInstanceMeta();
+}
+
+async function removeInstance(id) {
+  const wasActive = activeInstanceId === id;
+  configInstances = configInstances.filter(i => i.id !== id);
+  if (stateLoaded) {
+    serverState.instances = serverState.instances.filter(r => r.id !== id);
+    if (serverState.previewViews) delete serverState.previewViews[id];
+    try { await saveServerState(); } catch (e) {  }
+  }
+  if (wasActive) {
+    
+    const tab = sessionTabFor(activeSession());
+    activeInstanceId = tab ? tab.id : null;
+    state.active = activeInstanceId;
+    await persistActive();
+  }
+  renderTabs();
+  renderInstanceMeta();
+  markPending();
+  renderPreview();
+}
+
+async function backupInstance(id) {
+  const inst = instanceById(id);
+  if (!inst) return;
+  instanceStatus("backing up " + (inst.label || inst.tool) + "…");
+  try {
+    const res = await fetch("/api/backup", { method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ tool: inst.tool, path: inst.path, slug: inst.slug }) });
+    const d = await res.json();
+    if (d.error) instanceStatus("backup failed: " + d.error, "err");
+    else instanceStatus("backup saved: " + d.backup, "ok");
+  } catch (e) {
+    instanceStatus("backup failed: " + e.message, "err");
+  }
+}
+
+let editingId = null, editingTool = null;
+
+function openConfigDialog(inst) {
+  const dlg = $("configDialog");
+  editingId = inst ? inst.id : null;
+  editingTool = inst ? inst.tool : null;
+  $("configDialogTitle").textContent = inst ? "Edit config" : "Add config";
+  $("cfgSave").textContent = inst ? "Save changes" : "Add config";
+  $("cfgTool").value = inst ? inst.tool : "dsh";
+  $("cfgLabel").value = inst ? (inst.label || "") : "";
+  $("cfgPath").value = inst ? (inst.path || "") : toolDef($("cfgTool").value).defPath;
+  $("cfgSlug").value = inst ? (inst.slug || "") : ($("provSlug").value.trim() || "kenari-id");
+  $("cfgError").textContent = "";
+  if (!dlg.open) dlg.showModal();
+  $("cfgLabel").focus();
+  $("cfgLabel").select();
+}
+
+$("addConfigBtn").addEventListener("click", () => openConfigDialog(null));
+$("cfgCancel").addEventListener("click", () => $("configDialog").close("cancel"));
+$("cfgTool").addEventListener("change", () => {
+  
+  const cur = $("cfgPath").value.trim();
+  const known = TOOL_DEFS.map(t => t.defPath);
+  if (!editingId || known.includes(cur)) $("cfgPath").value = toolDef($("cfgTool").value).defPath;
+});
+
+$("configForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const err = $("cfgError");
+  const tool = $("cfgTool").value;
+  const label = $("cfgLabel").value.trim();
+  const path = $("cfgPath").value.trim();
+  const slug = $("cfgSlug").value.trim();
+  if (!label || !path || !slug) {
+    err.textContent = "Label, config path and provider ID are all required.";
+    (!label ? $("cfgLabel") : !path ? $("cfgPath") : $("cfgSlug")).focus();
+    return;
+  }
+  let inst;
+  if (editingId) {
+    inst = instanceById(editingId);
+    if (!inst) { err.textContent = "This config no longer exists."; return; }
+    Object.assign(inst, { tool, label, path, slug, loaded: false });
+  } else {
+    inst = { id: newInstanceId(), tool, label, path, slug, registered: new Set(), loaded: false };
+    configInstances.push(inst);
+  }
+  await persistInstance(inst);
+  $("configDialog").close("saved");
+  editingId = null;
+  
+  const sessSlugNow = $("provSlug").value.trim();
+  if (inst.slug === sessSlugNow) {
+    renderTabs();
+    selectInstance(inst.id, null, { focusTab: false });
+  } else {
+    renderTabs();
+    renderInstanceMeta();
+    renderPreview();
+  }
+  refreshRegistered(inst.id);
+  instanceStatus("config saved: " + label, "ok");
+  markPending();
+});
+
+async function refreshRegistered(id) {
+  const inst = instanceById(id);
+  if (!inst) return;
+  inst.registered = new Set(await apiRegistered(inst.tool, inst.path, inst.slug));
+  inst.loaded = true;
+  refreshInstanceMeta(inst);
+  markPending();
+}
+
+async function refreshAllRegistered() {
+  for (const inst of configInstances) await refreshRegistered(inst.id);
+}
+
+async function apiRegistered(tool, path, slug) {
+  try {
+    const res = await fetch("/api/registered", { method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ tool, path, slug }) });
+    const d = await res.json();
+    return d.models || [];
+  } catch { return []; }
+}
+
+function markPending() {
+  const sessionTabs = applyTargets();
+  const allLoaded = sessionTabs.length > 0 && sessionTabs.every(i => i.loaded);
+  document.querySelectorAll(".model").forEach(row => {
+    const id = row.dataset.id;
+    const cb = row.querySelector(".mchk");
+    const mid = row.querySelector(".mid");
+    let badge = mid.querySelector(".pendingbadge");
+    const isReg = sessionTabs.some(i => (i.registered || new Set()).has(id));
+    const pending = allLoaded && !!cb.checked !== isReg;
+    if (pending && !badge) {
+      badge = document.createElement("span");
+      badge.className = "pendingbadge";
+      badge.textContent = "pending";
+      mid.appendChild(badge);
+    } else if (!pending && badge) badge.remove();
+  });
+}
+
+let applyTimer = null;
+
+async function applyAll() {
+  const models = checkedModels();
+  if (models.length === 0) {
+    
+    return;
+  }
+  
+  const slug = $("provSlug").value.trim();
+  const targets = applyTargets();
+  const st = $("status");
+  if (!slug) {
+    if (!st.classList.contains("err")) {
+      st.className = "status err";
+      st.textContent = "Set a Provider ID first — this session cannot apply without one (nothing written).";
+    }
+    return;
+  }
+  if (!targets.length) {
+    if (!st.classList.contains("err")) {
+      st.className = "status err";
+      const allTabs = activeSession() && activeSession().applyAllTabs;
+      st.textContent = allTabs
+        ? "No " + slug + " tabs yet — press + to create one (nothing written)."
+        : "No active " + slug + " tab — select or create one with + (nothing written).";
+    }
+    return;
+  }
+  const failed = [];
+  for (const inst of targets) {
+    if (inst.id === activeInstanceId) instanceStatus("applying…");
+    try {
+      const res = await fetch("/api/apply", { method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({ tool: inst.tool, path: inst.path, slug: inst.slug,
+          prov: $("preset").value, base: $("base").value, envVar: $("envvar").value, models }) });
+      const d = await res.json();
+      if (d.error) {
+        failed.push({ inst, error: d.error });
+        if (inst.id === activeInstanceId) instanceStatus("apply failed: " + d.error, "err");
+        continue;
+      }
+      inst.registered = new Set(d.models);
+      inst.loaded = true;
+      if (inst.id === activeInstanceId) instanceStatus("applied ✓ " + d.models.length + " models", "ok");
+    } catch (e) {
+      failed.push({ inst, error: e.message });
+      if (inst.id === activeInstanceId) instanceStatus("apply failed: " + e.message, "err");
+    }
+    refreshInstanceMeta(inst);
+  }
+  markPending();
+  
+  await refreshActivePreview();
+  if (!st.classList.contains("err")) {
+    st.className = "status";
+    st.textContent = failed.length
+      ? "applied to " + (targets.length - failed.length) + "/" + targets.length + " configs — see instance status"
+      : "applied ✓ " + models.length + " model(s) to " + applyScopeLabel();
+  }
+}
+
+loadConfigInstances();
+</script>
+</body>
+</html>
