@@ -133,11 +133,22 @@ func (st *appState) EnsureSession(presetName string) *providerSession {
 func MatchingInstances(insts []configInstance, slug string) []configInstance {
 	var out []configInstance
 	for _, inst := range insts {
-		if inst.Slug == slug {
+		if slugEq(inst.Slug, slug) {
 			out = append(out, inst)
 		}
 	}
 	return out
+}
+
+// slugEq compares provider IDs case-insensitively, ignoring surrounding
+// whitespace. A config tab is visible only in the session whose Provider ID
+// matches its slug, so `Kenari-ID` vs `kenari-id` must not hide the tab.
+func slugEq(a, b string) bool {
+	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
+}
+
+func canonicalSlug(s string) string {
+	return strings.ToLower(strings.TrimSpace(s))
 }
 
 func ApplyTargets(insts []configInstance, s *providerSession) []configInstance {
@@ -148,7 +159,7 @@ func ApplyTargets(insts []configInstance, s *providerSession) []configInstance {
 		return MatchingInstances(insts, s.Slug)
 	}
 	for _, inst := range insts {
-		if inst.ID == s.ActiveInstanceID && inst.Slug == s.Slug {
+		if inst.ID == s.ActiveInstanceID && slugEq(inst.Slug, s.Slug) {
 			return []configInstance{inst}
 		}
 	}
@@ -178,7 +189,7 @@ func normalizeSessionTabs(st *appState) {
 
 func normalizeSession(s *providerSession) {
 	s.Preset = strings.TrimSpace(s.Preset)
-	s.Slug = strings.TrimSpace(s.Slug)
+	s.Slug = canonicalSlug(s.Slug)
 	s.Base = strings.TrimSpace(s.Base)
 	s.Path = strings.TrimSpace(s.Path)
 	s.EnvVar = strings.TrimSpace(s.EnvVar)
@@ -387,7 +398,7 @@ func normalizeAppState(in appState) (appState, error) {
 		inst.Tool = strings.TrimSpace(inst.Tool)
 		inst.Label = strings.TrimSpace(inst.Label)
 		inst.Path = strings.TrimSpace(inst.Path)
-		inst.Slug = strings.TrimSpace(inst.Slug)
+		inst.Slug = canonicalSlug(inst.Slug)
 		t, err := findTarget(inst.Tool)
 		if err != nil {
 			return appState{}, fmt.Errorf("instance %q: %w", inst.ID, err)

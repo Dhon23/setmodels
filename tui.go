@@ -569,11 +569,12 @@ func (m *tuiModel) setActiveByID(id string) {
 }
 
 func (m *tuiModel) renameSessionSlug(oldSlug, newSlug string) {
-	if oldSlug == "" || oldSlug == newSlug {
+	newSlug = canonicalSlug(newSlug)
+	if oldSlug == "" || slugEq(oldSlug, newSlug) {
 		return
 	}
 	for i := range m.state.Instances {
-		if m.state.Instances[i].Slug == oldSlug {
+		if slugEq(m.state.Instances[i].Slug, oldSlug) {
 			m.state.Instances[i].Slug = newSlug
 		}
 	}

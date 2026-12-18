@@ -248,7 +248,7 @@
 <dialog class="configdialog" id="configDialog" aria-labelledby="configDialogTitle">
   <form id="configForm" method="dialog" novalidate>
     <h1 id="configDialogTitle">Add config</h1>
-    <div class="dialoghint">The preview reads this file directly. Checking models applies to this provider session's tabs.</div>
+    <div class="dialoghint">The preview reads this file directly. Checking models applies to this provider session's tabs. The Provider ID comes from the home panel (Preset) \u2014 this dialog does not ask for it again.</div>
 
     <label for="cfgTool">Tool type</label>
     <select id="cfgTool" name="tool">
@@ -262,10 +262,11 @@
 
     <label for="cfgPath">Config path</label>
     <input id="cfgPath" name="path" type="text" placeholder="~/.dsh/profiles/web/cordis.patch.yml" autocomplete="off" autocapitalize="none" spellcheck="false" dir="ltr" required aria-describedby="cfgPathHint">
-    <div class="hint" id="cfgPathHint">Goose paths may contain <code>&lt;id&gt;</code>, replaced by the provider ID below.</div>
+    <div class="hint" id="cfgPathHint">Goose paths may contain <code>&lt;id&gt;</code>, replaced by the Provider ID (home panel).</div>
 
     <label for="cfgSlug">Provider ID</label>
-    <input id="cfgSlug" name="slug" type="text" placeholder="kenari-id" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+    <input id="cfgSlug" name="slug" type="text" placeholder="kenari-id" autocomplete="off" autocapitalize="none" spellcheck="false" readonly tabindex="-1" aria-describedby="cfgSlugHint">
+    <div class="hint" id="cfgSlugHint">Taken from the Provider ID on the home panel \u2014 change it there to move this tab to another provider session.</div>
 
     <div class="formerror" id="cfgError" aria-live="polite"></div>
     <div class="actions">
@@ -335,8 +336,11 @@ function loadSessionIntoForm(s) {
   if ($("applyAllTabs")) $("applyAllTabs").checked = !!s.applyAllTabs;
   if ($("applyAllSlug")) $("applyAllSlug").textContent = s.slug || "this provider";
 }
+function slugEq(a, b) {
+  return String(a || "").trim().toLowerCase() === String(b || "").trim().toLowerCase();
+}
 function matchingInstances(slug) {
-  return configInstances.filter(i => i.slug === slug);
+  return configInstances.filter(i => slugEq(i.slug, slug));
 }
 
 function visibleInstances() {
@@ -349,7 +353,7 @@ function applyTargets() {
   if (!s || !s.slug) return [];
   if (s.applyAllTabs) return matchingInstances(s.slug);
   const inst = activeInstance();
-  return inst && inst.slug === s.slug ? [inst] : [];
+  return inst && slugEq(inst.slug, s.slug) ? [inst] : [];
 }
 function applyScopeLabel() {
   const s = activeSession();
@@ -359,7 +363,7 @@ function applyScopeLabel() {
 }
 function sessionTabFor(session) {
   if (!session) return null;
-  const matches = (serverState.instances || []).filter(i => i.slug === session.slug);
+  const matches = (serverState.instances || []).filter(i => slugEq(i.slug, session.slug));
   return matches.find(i => i.id === session.activeInstanceId) || matches[0] || null;
 }
 function switchProviderSession(presetName) {
@@ -410,15 +414,43 @@ async function loadServerState() {
 
 async function saveServerState() {
   if (!stateLoaded) return;
-  const res = await fetch("/api/state", {
-    method: "PUT", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(serverState)
-  });
-  if (res.status === 409) {
-    throw new Error("state save conflict — another client saved first; reloading latest state");
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const res = await fetch("/api/state", {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(serverState)
+    });
+    if (res.status === 409) {
+      // Another client (e.g. the TUI) saved first and bumped the revision.
+      // Reload, re-apply our pending instance/active changes on top of the
+      // latest state, and retry — otherwise the poll would silently drop
+      // the just-saved tab. Other sessions/models/exposures stay as the
+      // other client left them. Throws only if we keep losing the race.
+      const fresh = await (await fetch("/api/state")).json();
+      const pending = pendingInstanceChanges(fresh);
+      serverState = fresh;
+      pending();
+      if (attempt === 2) throw new Error("state save conflict — another client keeps saving first; reloading latest state");
+      continue;
+    }
+    if (!res.ok) throw new Error("state save failed: " + res.status);
+    serverState = await res.json();
+    return;
   }
-  if (!res.ok) throw new Error("state save failed: " + res.status);
-  serverState = await res.json();
+}
+function pendingInstanceChanges(fresh) {
+  const mine = new Map((serverState.instances || []).map(r => [r.id, { ...r }]));
+  const freshIds = new Set((fresh.instances || []).map(r => r.id));
+  const myActive = serverState.activeId;
+  return () => {
+    const merged = (fresh.instances || []).map(r => mine.get(r.id) || r);
+    for (const [id, rec] of mine) if (!freshIds.has(id)) merged.push(rec);
+    fresh.instances = merged;
+    if (merged.some(r => r.id === myActive)) fresh.activeId = myActive;
+    for (const name of Object.keys(serverState.sessions || {})) {
+      const ms = serverState.sessions[name], fs = fresh.sessions && fresh.sessions[name];
+      if (ms && fs && ms.activeInstanceId && merged.some(r => r.id === ms.activeInstanceId)) fs.activeInstanceId = ms.activeInstanceId;
+    }
+  };
 }
 
 async function migrateLegacyIDB() {
@@ -666,8 +698,8 @@ $("provSlug").addEventListener("input", () => {
     const oldSlug = s ? s.slug : "";
     const newSlug = $("provSlug").value.trim();
     if (oldSlug && newSlug && oldSlug !== newSlug) {
-      configInstances.forEach(i => { if (i.slug === oldSlug) i.slug = newSlug; });
-      (serverState.instances || []).forEach(r => { if (r.slug === oldSlug) r.slug = newSlug; });
+      configInstances.forEach(i => { if (slugEq(i.slug, oldSlug)) i.slug = newSlug; });
+      (serverState.instances || []).forEach(r => { if (slugEq(r.slug, oldSlug)) r.slug = newSlug; });
     }
     snapshotCurrentSession();
     
@@ -775,7 +807,7 @@ async function renderPreview() {
   
   let inst = activeInstance();
   const slugNow = $("provSlug") ? $("provSlug").value.trim() : "";
-  if (inst && slugNow && inst.slug !== slugNow) inst = null;
+  if (inst && slugNow && !slugEq(inst.slug, slugNow)) inst = null;
   if (!inst) {
     const empty = slugNow
       ? "No " + esc(slugNow) + " tabs yet — press + to create one.<br>Other providers' tabs appear in their own sessions."
@@ -799,7 +831,7 @@ async function renderPreview() {
   if (seq !== previewSeq || state.active !== inst.id) return;
   
   const sessSlug = $("provSlug") ? $("provSlug").value.trim() : "";
-  const mismatch = sessSlug && inst.slug !== sessSlug;
+  const mismatch = sessSlug && !slugEq(inst.slug, sessSlug);
   
   const provNote = mismatch
     ? ' · tab provider ' + esc(inst.slug || "?") + ' <span class="provwarn">⚠ ≠ session ' + esc(sessSlug) + "</span>"
@@ -848,9 +880,10 @@ let activeInstanceId = null;
 function persistInstance(inst) {
   if (!stateLoaded) return Promise.resolve();
   const rec = { id: inst.id, tool: inst.tool, label: inst.label, path: inst.path, slug: inst.slug };
+  if (!serverState.instances) serverState.instances = [];
   const i = serverState.instances.findIndex(r => r.id === inst.id);
   if (i >= 0) serverState.instances[i] = rec; else serverState.instances.push(rec);
-  return saveServerState().catch(() => {  });
+  return saveServerState();
 }
 function persistActive() {
   if (!stateLoaded) return Promise.resolve();
@@ -1133,6 +1166,10 @@ function openConfigDialog(inst) {
   $("cfgTool").value = inst ? inst.tool : "dsh";
   $("cfgLabel").value = inst ? (inst.label || "") : "";
   $("cfgPath").value = inst ? (inst.path || "") : toolDef($("cfgTool").value).defPath;
+  // Provider ID is owned by the home panel (Preset / session slug): Add
+  // inherits it; Edit keeps the tab's own slug read-only. To move a tab to
+  // another provider, change the Provider ID on the home panel instead —
+  // it renames this session's tabs with it.
   $("cfgSlug").value = inst ? (inst.slug || "") : ($("provSlug").value.trim() || "kenari-id");
   $("cfgError").textContent = "";
   if (!dlg.open) dlg.showModal();
@@ -1155,10 +1192,12 @@ $("configForm").addEventListener("submit", async (e) => {
   const tool = $("cfgTool").value;
   const label = $("cfgLabel").value.trim();
   const path = $("cfgPath").value.trim();
-  const slug = $("cfgSlug").value.trim();
-  if (!label || !path || !slug) {
-    err.textContent = "Label, config path and provider ID are all required.";
-    (!label ? $("cfgLabel") : !path ? $("cfgPath") : $("cfgSlug")).focus();
+  // Slug is inherited read-only from the home session (see openConfigDialog);
+  // only fall back to kenari-id if home has none yet.
+  const slug = $("cfgSlug").value.trim() || $("provSlug").value.trim() || "kenari-id";
+  if (!label || !path) {
+    err.textContent = "Label and config path are required.";
+    (!label ? $("cfgLabel") : $("cfgPath")).focus();
     return;
   }
   let inst;
@@ -1170,21 +1209,27 @@ $("configForm").addEventListener("submit", async (e) => {
     inst = { id: newInstanceId(), tool, label, path, slug, registered: new Set(), loaded: false };
     configInstances.push(inst);
   }
-  await persistInstance(inst);
+  try {
+    await persistInstance(inst);
+  } catch (e) {
+    err.textContent = "Could not save: " + e.message + " \u2014 your change was not stored.";
+    return;
+  }
   $("configDialog").close("saved");
   editingId = null;
-  
-  const sessSlugNow = $("provSlug").value.trim();
-  if (inst.slug === sessSlugNow) {
-    renderTabs();
+
+  renderTabs();
+  if (slugEq(inst.slug, $("provSlug").value.trim())) {
     selectInstance(inst.id, null, { focusTab: false });
+    instanceStatus("config saved: " + label, "ok");
   } else {
-    renderTabs();
+    // Edit keeps the tab's own slug; it only differs from this session if
+    // it was saved under another provider. Say so instead of vanishing.
     renderInstanceMeta();
     renderPreview();
+    instanceStatus("config saved: " + label + " (Provider ID \u201c" + inst.slug + "\u201d \u2014 this session is \u201c" + ($("provSlug").value.trim() || "?") + "\u201d, so the tab shows there).", "err");
   }
   refreshRegistered(inst.id);
-  instanceStatus("config saved: " + label, "ok");
   markPending();
 });
 

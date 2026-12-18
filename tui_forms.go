@@ -123,19 +123,22 @@ const (
 	instFieldTool = iota
 	instFieldLabel
 	instFieldPath
-	instFieldSlug
 	instFieldCount
 )
 
 type formState struct {
 	isEditing bool
 	editID    string
-	tools     []string
-	toolIdx   int
-	inputs    [instFieldCount]textinput.Model
-	focus     int
-	err       string
-	termW     int
+	// slug is inherited read-only from the home session (Add) or the tab
+	// itself (Edit). The home Provider ID field owns it — this form must
+	// not ask again, or a mistyped slug hides the tab from this session.
+	slug    string
+	tools   []string
+	toolIdx int
+	inputs  [instFieldCount]textinput.Model
+	focus   int
+	err     string
+	termW   int
 
 	replaceField int
 }
@@ -167,23 +170,21 @@ func newInstanceFormSlug(_ []configInstance, edit *configInstance, defaultSlug s
 	w := formInnerW - formLabelW - 1
 	f.inputs[instFieldLabel] = makeFormInput("e.g. dsh web", w)
 	f.inputs[instFieldPath] = makeFormInput("~/.dsh/profiles/web/cordis.patch.yml", w)
-	f.inputs[instFieldSlug] = makeFormInput("kenari-id", w)
 	if edit != nil {
 		f.isEditing = true
 		f.editID = edit.ID
 		f.toolIdx = toolIndex(tools, edit.Tool)
 		f.inputs[instFieldLabel].SetValue(edit.Label)
 		f.inputs[instFieldPath].SetValue(edit.Path)
-		f.inputs[instFieldSlug].SetValue(edit.Slug)
+		f.slug = edit.Slug
 		f.focus = instFieldLabel
 	} else {
 		f.toolIdx = toolIndex(tools, "dsh")
 		f.inputs[instFieldPath].SetValue(toolDefPath(tools[f.toolIdx]))
-		slug := defaultSlug
-		if slug == "" {
-			slug = "kenari-id"
+		f.slug = defaultSlug
+		if f.slug == "" {
+			f.slug = "kenari-id"
 		}
-		f.inputs[instFieldSlug].SetValue(slug)
 		f.focus = instFieldTool
 	}
 
@@ -255,15 +256,15 @@ func (f *formState) view() string {
 	}{
 		{instFieldLabel, "Label"},
 		{instFieldPath, "Config path"},
-		{instFieldSlug, "Provider ID"},
 	}
-	for i, fld := range fields {
+	for _, fld := range fields {
 		b.WriteString(formField(fld.label, f.inputs[fld.idx].View(), f.focus == fld.idx))
-		if i < len(fields)-1 || fld.idx == instFieldSlug {
-			b.WriteString(formGap(formFieldGap))
-		}
+		b.WriteString(formGap(formFieldGap))
 	}
-	b.WriteString(formHintStyle.Render(strings.Repeat(" ", formLabelW+1) + "Goose: <id> → provider ID."))
+	// Provider ID is read-only here: it comes from the home session.
+	b.WriteString(formField("Provider ID", f.slug, false))
+	b.WriteString(formGap(formFieldGap))
+	b.WriteString(formHintStyle.Render(strings.Repeat(" ", formLabelW+1) + "Goose: <id> → provider ID (home)."))
 	if f.err != "" {
 		b.WriteString(formGap(formFieldGap) + stErrText.Render("✗ "+f.err))
 	}
@@ -330,9 +331,10 @@ func (m *tuiModel) saveInstanceForm() (tea.Model, tea.Cmd) {
 	tool := f.tools[f.toolIdx]
 	label := strings.TrimSpace(f.inputs[instFieldLabel].Value())
 	path := strings.TrimSpace(f.inputs[instFieldPath].Value())
-	slug := strings.TrimSpace(f.inputs[instFieldSlug].Value())
-	if label == "" || path == "" || slug == "" {
-		f.err = "Label, config path and provider ID are all required."
+	// Inherited from home (Add) or kept from the tab (Edit); never typed here.
+	slug := canonicalSlug(f.slug)
+	if label == "" || path == "" {
+		f.err = "Label and config path are required."
 		return m, nil
 	}
 	var idx int
@@ -359,11 +361,13 @@ func (m *tuiModel) saveInstanceForm() (tea.Model, tea.Cmd) {
 		m.regLoaded = append(m.regLoaded, false)
 	}
 
-	if slug == m.activeSessionSlug() {
-		m.setActiveGlobal(idx)
-	}
+	m.setActiveGlobal(idx)
 	m.form = nil
-	m.setStatus("config saved: "+label, false)
+	if slugEq(slug, m.activeSessionSlug()) {
+		m.setStatus("config saved: "+label, false)
+	} else {
+		m.setStatus(fmt.Sprintf("config saved: %s (Provider ID %q \u2014 this session is %q, so the tab shows there)", label, slug, m.activeSessionSlug()), false)
+	}
 	return m, tea.Batch(m.persist(), m.loadRegisteredOne(idx), m.loadPreview())
 }
 

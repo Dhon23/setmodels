@@ -166,6 +166,68 @@ func TestLegacyV1Migration(t *testing.T) {
 	}
 }
 
+func TestSlugEqCaseAndSpaceInsensitive(t *testing.T) {
+	t.Parallel()
+	pairs := [][2]string{
+		{"kenari-id", "kenari-id"},
+		{"Kenari-ID", "kenari-id"},
+		{" kenari-id ", "kenari-id"},
+		{"KENARI-ID ", " kenari-id"},
+		{"", ""},
+	}
+	for _, p := range pairs {
+		if !slugEq(p[0], p[1]) {
+			t.Errorf("slugEq(%q, %q) = false, want true", p[0], p[1])
+		}
+	}
+	for _, p := range [][2]string{{"kenari-id", "openrouter"}, {"kenari-id", ""}, {"groq", "openai"}} {
+		if slugEq(p[0], p[1]) {
+			t.Errorf("slugEq(%q, %q) = true, want false", p[0], p[1])
+		}
+	}
+}
+
+func TestMatchingInstancesCaseInsensitiveSlug(t *testing.T) {
+	t.Parallel()
+	insts := []configInstance{
+		{ID: "a", Tool: "goose", Slug: "Kenari-ID"},
+		{ID: "b", Tool: "goose", Slug: "openrouter"},
+		{ID: "c", Tool: "dsh", Slug: " kenari-id "},
+	}
+	got := MatchingInstances(insts, "kenari-id")
+	if len(got) != 2 || got[0].ID != "a" || got[1].ID != "c" {
+		t.Errorf("MatchingInstances(kenari-id) = %+v, want [a c] (case/space-insensitive)", got)
+	}
+	if got := MatchingInstances(insts, " KENARI-ID"); len(got) != 2 {
+		t.Errorf("MatchingInstances(' KENARI-ID') = %+v, want 2", got)
+	}
+}
+
+func TestNormalizeCanonicalizesSlugCase(t *testing.T) {
+	t.Parallel()
+	st := appState{
+		Version: stateVersion,
+		Instances: []configInstance{
+			{ID: "a", Tool: "goose", Slug: "Kenari-ID"},
+			{ID: "b", Tool: "dsh", Slug: "OPENROUTER"},
+		},
+		ActiveID: "a", ActiveProvider: "Kenari",
+		Sessions: map[string]*providerSession{
+			"Kenari": {Preset: "Kenari", Slug: " Kenari-ID ", ActiveInstanceID: "a"},
+		},
+	}
+	out, err := normalizeAppState(st)
+	if err != nil {
+		t.Fatalf("normalize: %v", err)
+	}
+	if out.Instances[0].Slug != "kenari-id" || out.Instances[1].Slug != "openrouter" {
+		t.Errorf("normalized slugs = %q, %q, want kenari-id, openrouter", out.Instances[0].Slug, out.Instances[1].Slug)
+	}
+	if got := out.SessionFor("Kenari").Slug; got != "kenari-id" {
+		t.Errorf("normalized session slug = %q, want kenari-id", got)
+	}
+}
+
 func TestPresetSlugAndMatchingInstances(t *testing.T) {
 	t.Parallel()
 	want := map[string]string{

@@ -93,6 +93,91 @@ func TestQuoteInDisplayNameEscapedInGooseRender(t *testing.T) {
 	}
 }
 
+func TestOpencodeApplyPluralProvidersExistingBlock(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := dir + "/opencode.jsonc"
+	orig := "{\n  \"$schema\": \"https://opencode.ai/config.json\",\n  \"providers\": {\n    \"kenari-id\": {\n      \"name\": \"Kenari ID\",\n      \"env\": [\"CUSTOM_KENARI_ID_API_KEY\"],\n      \"package\": \"@opencode/ai/providers/openai-compatible\",\n      \"settings\": {\n        \"baseURL\": \"https://kenari.id/v1\"\n      },\n      \"models\": {\n        \"old-model\": {\n          \"name\": \"Old\"\n        }\n      }\n    }\n  },\n  \"agent\": {}\n}\n"
+	if err := writeTestFile(path, []byte(orig)); err != nil {
+		t.Fatal(err)
+	}
+	models := []modelInfo{{ID: "deepseek-v4-1-flash", Name: "DeepSeek V4.1 Flash", ContextLength: 1000000, MaxOutput: 384000, Reasoning: true, ReasoningLevels: []string{"low", "high", "max"}, ToolCall: true}}
+	models[0].Modalities = &struct {
+		Input  []string `json:"input,omitempty"`
+		Output []string `json:"output,omitempty"`
+	}{Input: []string{"text", "image"}, Output: []string{"text"}}
+	ids, err := opencodeTarget{}.Apply(applyRequest{Path: path, Slug: "kenari-id", Prov: "Kenari", Base: "https://kenari.id/v1", Models: models, EnvVar: "KENARI_ID_API_KEY"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ids) != 1 || ids[0] != "deepseek-v4-1-flash" {
+		t.Fatalf("ids = %v", ids)
+	}
+	data, _ := readTestFile(path)
+	s := string(data)
+	for _, want := range []string{`"deepseek-v4-1-flash"`, `"package"`, `"settings"`, `"baseURL": "https://kenari.id/v1"`, `"tools": true`, `"effort"`, `"agent"`} {
+		if !strings.Contains(s, want) {
+			t.Errorf("plural apply missing %s:\n%s", want, s)
+		}
+	}
+	for _, bad := range []string{`"npm"`, `"options"`, `"tool_call"`, `old-model`} {
+		if strings.Contains(s, bad) {
+			t.Errorf("plural apply leaked singular/old marker %s:\n%s", bad, s)
+		}
+	}
+	reg, err := opencodeTarget{}.Registered(path, "kenari-id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reg) != 1 || reg[0] != "deepseek-v4-1-flash" {
+		t.Fatalf("Registered = %v, want [deepseek-v4-1-flash]", reg)
+	}
+}
+
+func TestOpencodeApplyPluralProvidersNewBlock(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := dir + "/opencode.jsonc"
+	if err := writeTestFile(path, []byte("{\n  \"$schema\": \"https://opencode.ai/config.json\",\n  \"providers\": {}\n}\n")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := opencodeTarget{}.Apply(applyRequest{Path: path, Slug: "kenari-id", Prov: "Kenari", Base: "https://kenari.id/v1", Models: []modelInfo{{ID: "m1", Name: "M1"}}, EnvVar: "KENARI_ID_API_KEY"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := readTestFile(path)
+	s := string(data)
+	for _, want := range []string{`"kenari-id"`, `"package"`, `"settings"`} {
+		if !strings.Contains(s, want) {
+			t.Errorf("plural new block missing %s:\n%s", want, s)
+		}
+	}
+	if strings.Contains(s, `"npm"`) {
+		t.Errorf("plural new block leaked singular shape:\n%s", s)
+	}
+	reg, err := opencodeTarget{}.Registered(path, "kenari-id")
+	if err != nil || len(reg) != 1 || reg[0] != "m1" {
+		t.Fatalf("Registered = %v err=%v", reg, err)
+	}
+}
+
+func TestOpencodeRegisteredPluralProviders(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := dir + "/opencode.jsonc"
+	content := "{\n  \"providers\": {\n    \"kenari-id\": {\n      \"name\": \"Kenari ID\",\n      \"models\": {\n        \"b-model\": { \"name\": \"B\" },\n        \"a-model\": { \"name\": \"A\" }\n      }\n    }\n  }\n}\n"
+	if err := writeTestFile(path, []byte(content)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := opencodeTarget{}.Registered(path, "kenari-id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0] != "a-model" || got[1] != "b-model" {
+		t.Fatalf("Registered = %v, want [a-model b-model]", got)
+	}
+}
+
 func TestQuoteInProviderEscapedInOpencodeApply(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
